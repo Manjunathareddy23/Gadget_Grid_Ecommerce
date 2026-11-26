@@ -1,0 +1,162 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>GadgetGrid: Project Workflow</title>
+<style>
+:root{--bg:#f4f6fb;--surface:#fff;--text:#0f172a;--muted:#5b6577;--line:#dde2ee;--teal:#0e9f8e;--amber:#c2620a;--green:#15803d;--red:#d93a3a;--soft:#e1f6f3;box-sizing:border-box;padding-top:env(safe-area-inset-top,0px);padding-bottom:env(safe-area-inset-bottom,0px)}
+@media (prefers-color-scheme:dark){:root:not([data-theme="light"]){--bg:#0a1020;--surface:#111a30;--text:#e8edf8;--muted:#9aa6bf;--line:#25314f;--teal:#2dd4bf;--amber:#f5a623;--green:#4ade80;--red:#f87171;--soft:#0f2f33}}
+:root[data-theme="dark"]{--bg:#0a1020;--surface:#111a30;--text:#e8edf8;--muted:#9aa6bf;--line:#25314f;--teal:#2dd4bf;--amber:#f5a623;--green:#4ade80;--red:#f87171;--soft:#0f2f33}
+html{scroll-behavior:smooth;scroll-padding-top:env(safe-area-inset-top,0px)}
+*{box-sizing:border-box}
+body{margin:0;background:var(--bg);color:var(--text);font:16px/1.55 'Segoe UI',system-ui,-apple-system,Roboto,Arial,sans-serif}
+.wrap{max-width:1040px;margin:0 auto;padding:0 20px}
+header.hero{padding:72px 0 40px;text-align:center;position:relative;overflow:hidden}
+.hero::before,.hero::after{content:"";position:absolute;border-radius:50%;filter:blur(70px);opacity:.35;z-index:-1;animation:float 9s ease-in-out infinite}
+.hero::before{width:360px;height:360px;background:var(--teal);left:-80px;top:-80px}
+.hero::after{width:300px;height:300px;background:var(--amber);right:-60px;top:40px;animation-delay:-4s}
+@keyframes float{50%{transform:translateY(30px) scale(1.08)}}
+.kicker{color:var(--teal);font-weight:700;letter-spacing:.14em;font-size:.8rem}
+h1{font-size:clamp(2.4rem,7vw,4.2rem);margin:8px 0;line-height:1.05}
+h1 span{color:var(--teal)}
+.lead{color:var(--muted);max-width:640px;margin:12px auto 0;font-size:1.1rem}
+.theme{position:absolute;right:20px;top:calc(16px + env(safe-area-inset-top,0px));background:var(--surface);color:var(--text);border:1px solid var(--line);border-radius:999px;padding:6px 14px;cursor:pointer;font:inherit}
+section{padding:40px 0}
+h2{font-size:1.7rem;margin:0 0 6px}
+.sub{color:var(--muted);margin:0 0 24px}
+.card{background:var(--surface);border:1px solid var(--line);border-radius:16px;padding:20px}
+.diagram{overflow-x:auto}
+.diagram svg{min-width:720px;width:100%;height:auto;display:block}
+.node rect{fill:var(--surface);stroke:var(--line);stroke-width:1.5}
+.node text{fill:var(--text);font-size:15px;font-weight:600}
+.node .s{fill:var(--muted);font-size:12px;font-weight:400}
+.flow{stroke:var(--teal);stroke-width:2.5;fill:none;stroke-dasharray:7 7;animation:dash 1.2s linear infinite}
+.flow.a{stroke:var(--amber)}
+@keyframes dash{to{stroke-dashoffset:-14}}
+.legend{display:flex;gap:16px;flex-wrap:wrap;margin-top:12px;color:var(--muted);font-size:.9rem}
+.dot{display:inline-block;width:10px;height:10px;border-radius:50%;margin-right:6px}
+.timeline{position:relative;display:grid;gap:18px;padding-left:34px}
+.timeline::before{content:"";position:absolute;left:11px;top:6px;bottom:6px;width:3px;background:linear-gradient(var(--teal),var(--amber),var(--green));border-radius:3px}
+.step{position:relative;opacity:0;transform:translateY(22px);transition:opacity .6s,transform .6s}
+.step.in{opacity:1;transform:none}
+.step::before{content:attr(data-n);position:absolute;left:-34px;top:14px;width:26px;height:26px;border-radius:50%;background:var(--teal);color:#fff;font-weight:700;font-size:.8rem;display:flex;align-items:center;justify-content:center;box-shadow:0 0 0 5px var(--soft)}
+.step.admin::before{background:var(--amber)}.step.system::before{background:var(--green)}
+.step h3{margin:0 0 4px;font-size:1.1rem}
+.step p{margin:0;color:var(--muted)}
+.chip{display:inline-block;font-size:.72rem;font-weight:700;padding:2px 10px;border-radius:999px;margin-right:8px;vertical-align:middle;background:var(--soft);color:var(--teal)}
+.admin .chip{background:rgba(245,166,35,.16);color:var(--amber)}.system .chip{background:rgba(74,222,128,.15);color:var(--green)}
+code{background:var(--bg);border:1px solid var(--line);border-radius:6px;padding:1px 6px;font-size:.82rem}
+.states{display:flex;flex-wrap:wrap;gap:14px;align-items:stretch}
+.state{flex:1 1 220px;border-radius:16px;padding:18px;background:var(--surface);border:1px solid var(--line);border-top:5px solid var(--teal)}
+.state h3{margin:0 0 6px}.state p{margin:0;color:var(--muted);font-size:.95rem}
+.state.s2{border-top-color:var(--amber)}.state.s3{border-top-color:var(--green)}.state.s4{border-top-color:var(--red)}
+.arrow{align-self:center;font-size:1.8rem;color:var(--teal);animation:nudge 1.4s ease-in-out infinite}
+@keyframes nudge{50%{transform:translateX(6px)}}
+.grid3{display:grid;grid-template-columns:repeat(auto-fit,minmax(250px,1fr));gap:14px}
+.lane h3{margin:0 0 10px}.lane ul{margin:0;padding-left:18px;color:var(--muted)}.lane li{margin:4px 0}
+.metric{transition:transform .25s,box-shadow .25s}.metric:hover{transform:translateY(-4px);box-shadow:0 12px 28px rgba(0,0,0,.14)}
+.metric strong{display:block;color:var(--teal);margin-bottom:4px}.metric span{color:var(--muted);font-size:.93rem}
+.checks{display:grid;grid-template-columns:repeat(auto-fit,minmax(300px,1fr));gap:12px;margin:0;padding:0;list-style:none}
+.checks li{background:var(--surface);border:1px solid var(--line);border-radius:12px;padding:12px 14px 12px 40px;position:relative}
+.checks li::before{content:"✓";position:absolute;left:14px;color:var(--green);font-weight:700}
+footer{padding:32px 0 48px;text-align:center;color:var(--muted)}
+@media (prefers-reduced-motion:reduce){*{animation:none!important;transition:none!important}.step{opacity:1;transform:none}}
+</style>
+</head>
+<body>
+<header class="hero">
+  <button class="theme" id="theme" type="button" aria-label="Toggle theme">Theme</button>
+  <div class="wrap">
+    <p class="kicker">PROJECT WORKFLOW</p>
+    <h1>Gadget<span>Grid</span></h1>
+    <p class="lead">How an order travels from a shopper's click to a delivered, reviewed product, and what the admin sees along the way.</p>
+  </div>
+</header>
+
+<main class="wrap">
+<section>
+  <h2>1. System map</h2>
+  <p class="sub">Every request carries a JWT. The role (SHOPPER or ADMIN) decides what the API allows.</p>
+  <div class="card diagram">
+    <svg viewBox="0 0 1000 360" role="img" aria-label="Shopper and admin use the React app, which calls the Spring Boot API, which stores data in PostgreSQL and uploads">
+      <g class="node"><rect x="10" y="40" width="150" height="70" rx="14"/><text x="85" y="72" text-anchor="middle">Shopper</text><text class="s" x="85" y="92" text-anchor="middle">browse, buy, review</text></g>
+      <g class="node"><rect x="10" y="250" width="150" height="70" rx="14"/><text x="85" y="282" text-anchor="middle">Admin</text><text class="s" x="85" y="302" text-anchor="middle">ship, manage, analyse</text></g>
+      <g class="node"><rect x="250" y="145" width="170" height="70" rx="14"/><text x="335" y="177" text-anchor="middle">React + Vite</text><text class="s" x="335" y="197" text-anchor="middle">storefront and admin</text></g>
+      <g class="node"><rect x="520" y="145" width="190" height="70" rx="14"/><text x="615" y="177" text-anchor="middle">Spring Boot API</text><text class="s" x="615" y="197" text-anchor="middle">JWT, rules, services</text></g>
+      <g class="node"><rect x="810" y="60" width="180" height="70" rx="14"/><text x="900" y="92" text-anchor="middle">PostgreSQL</text><text class="s" x="900" y="112" text-anchor="middle">Flyway V1 to V3</text></g>
+      <g class="node"><rect x="810" y="230" width="180" height="70" rx="14"/><text x="900" y="262" text-anchor="middle">Uploads folder</text><text class="s" x="900" y="282" text-anchor="middle">product and review photos</text></g>
+      <path class="flow" d="M160 75 C 210 75, 210 170, 250 170"/>
+      <path class="flow a" d="M160 285 C 210 285, 210 190, 250 190"/>
+      <path class="flow" d="M420 180 L520 180"/>
+      <path class="flow" d="M710 165 C 760 165, 760 95, 810 95"/>
+      <path class="flow a" d="M710 195 C 760 195, 760 265, 810 265"/>
+    </svg>
+    <div class="legend"><span><i class="dot" style="background:var(--teal)"></i>Shopper traffic</span><span><i class="dot" style="background:var(--amber)"></i>Admin traffic</span></div>
+  </div>
+</section>
+
+<section>
+  <h2>2. The order journey</h2>
+  <p class="sub">Who does what, in order. Scroll to follow the flow.</p>
+  <div class="timeline" id="timeline"></div>
+</section>
+
+<section>
+  <h2>3. Order status flow</h2>
+  <p class="sub">The admin moves an order forward; the API rejects invalid jumps.</p>
+  <div class="states">
+    <div class="state"><h3>PLACED</h3><p>Order and payment records are created. Stock is reserved.</p></div><div class="arrow">→</div>
+    <div class="state s2"><h3>SHIPPED</h3><p>Admin adds a courier or tracking note shown to the shopper.</p></div><div class="arrow">→</div>
+    <div class="state s3"><h3>DELIVERED</h3><p>COD payment becomes PAID. Reviews unlock for the buyer.</p></div>
+  </div>
+  <div class="state s4" style="margin-top:14px"><h3>CANCELLED</h3><p>Possible from PLACED or SHIPPED. Items return to stock and a paid order is refunded automatically.</p></div>
+</section>
+
+<section>
+  <h2>4. Who sees what</h2>
+  <p class="sub">Three lanes, one shared timeline.</p>
+  <div class="grid3">
+    <div class="card lane"><h3 style="color:var(--teal)">Shopper</h3><ul><li>Places the order</li><li>Tracks status on the order page</li><li>Reviews with a photo after delivery</li></ul></div>
+    <div class="card lane"><h3 style="color:var(--amber)">Admin</h3><ul><li>Filters and searches all orders</li><li>Marks shipped, delivered or cancelled</li><li>Reads the live dashboard</li></ul></div>
+ 
+  </div>
+</section>
+
+<section>
+  <h2>5. Admin dashboard</h2>
+  <p class="sub">One call, <code>GET /api/admin/dashboard</code>, feeds every panel.</p>
+  <div class="grid3">
+    <div class="card metric"><strong>Revenue</strong><span>Sum of PAID payments and average order value. Refunds leave revenue automatically.</span></div>
+    <div class="card metric"><strong>Orders</strong><span>Counts by status and how many are waiting to ship.</span></div>
+    <div class="card metric"><strong>Payments</strong><span>By status and by method, with pending and refunded amounts.</span></div>
+    <div class="card metric"><strong>Sales by category</strong><span>Item sales of paid orders with units sold.</span></div>
+    <div class="card metric"><strong>Products by category</strong><span>Product count, units in stock and low-stock alerts.</span></div>
+    <div class="card metric"><strong>30-day trend</strong><span>Daily paid revenue, bucketed by UTC day.</span></div>
+  </div>
+</section>
+
+
+ </main>
+<footer class="wrap">React · Spring Boot · PostgreSQL</footer>
+
+<script>
+var steps=[
+["shopper","Shopper","Browse and add to cart","Search, filter and save to wishlist. The cart lives on the server with live stock."],
+["shopper","Shopper","Checkout","Choose an address and pay by COD, UPI or card."],
+["system","System","Order and payment created","Order is PLACED. Online payments go through Cashfree; COD stays pending."],
+["admin","Admin","Marks the order shipped","<code>PATCH /api/admin/orders/{id}/status</code> with an optional courier note."],
+["shopper","Shopper","Tracks the order","<code>GET /api/orders/{id}/tracking</code> shows a live timeline that refreshes itself."],
+["admin","Admin","Marks the order delivered","The system settles COD payment and unlocks reviews."],
+["shopper","Shopper","Reviews with a photo","<code>POST /api/reviews/photo</code> then <code>POST /api/orders/{id}/reviews</code>."],
+["system","System","Rating and dashboard update","The product average updates atomically. The review appears as a verified purchase."]];
+var t=document.getElementById("timeline");
+steps.forEach(function(s,i){var d=document.createElement("div");d.className="step card "+s[0];d.setAttribute("data-n",i+1);
+d.innerHTML='<h3><span class="chip">'+s[1]+'</span>'+s[2]+'</h3><p>'+s[3]+'</p>';t.appendChild(d);});
+var els=document.querySelectorAll(".step");
+if("IntersectionObserver" in window){var io=new IntersectionObserver(function(e){e.forEach(function(x){if(x.isIntersecting){x.target.classList.add("in");io.unobserve(x.target);}});},{threshold:.2});els.forEach(function(e){io.observe(e);});}
+else{els.forEach(function(e){e.classList.add("in");});}
+document.getElementById("theme").addEventListener("click",function(){var r=document.documentElement,dark=r.dataset.theme?r.dataset.theme==="dark":matchMedia("(prefers-color-scheme: dark)").matches;r.dataset.theme=dark?"light":"dark";});
+</script>
+</body>
+</html>

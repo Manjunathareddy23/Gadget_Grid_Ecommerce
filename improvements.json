@@ -1,0 +1,198 @@
+{
+  "project_name": "GadgetGrid (frontend: gadgetgrid / backend: gadget-store)",
+  "generated_on": "2026-10-21",
+  "overall_maturity_score": "2.6 / 5 (Developing: feature-rich and well-structured, not yet production-ready)",
+  "maturity_breakdown": {
+    "scale": "1 = ad hoc, 2 = developing, 3 = defined, 4 = managed, 5 = optimised",
+    "architecture_and_code_structure": 3.5,
+    "functional_completeness": 3.5,
+    "security": 2.0,
+    "payments_correctness": 1.5,
+    "testing": 2.0,
+    "devops_and_release": 1.5,
+    "observability": 1.5,
+    "accessibility": 3.0,
+    "documentation": 3.0
+  },
+  "basis_and_limits": "Derived from static review of the repository snapshot only. Nothing was executed: no build, test run, or penetration test. Items marked 'verify' should be confirmed by running the code. No source code was modified.",
+  "top_improvements": [
+    {
+      "id": "IMP-001",
+      "priority": "Critical",
+      "category": "Security",
+      "title": "Remove the self-approved payment endpoint so orders cannot be marked PAID without a real payment",
+      "business_value": "Prevents free-goods fraud and revenue loss; a prerequisite for taking real money.",
+      "technical_justification": "PaymentService.pay() is a documented simulation that always approves. POST /api/payments/order/{orderId}/pay is open to any authenticated SHOPPER and only requires cardLast4 and cardHolderName (or an upiId) for the shopper's own order, after which the payment becomes PAID. The frontend CARD path (catalogApi.placeOrder) calls it directly. A shopper can therefore pay for any CARD/UPI order with a single scripted request. The 'PAID' state must only be reachable via verified gateway confirmation (CashfreeService.verify or a signed webhook) or an admin action.",
+      "implementation_complexity": "Medium",
+      "estimated_effort": "2-4 days (backend change, adapt frontend CARD flow to gateway, update PaymentServiceTest and GadgetStoreApiTest)",
+      "risk_if_not_done": "Direct financial loss, fulfilment of unpaid orders, and loss of trust. Any production launch with this endpoint enabled is unsafe.",
+      "success_metrics": [
+        "No code path outside the gateway-verification service and the admin endpoint can set PaymentStatus.PAID for CARD/UPI",
+        "Automated test proves a shopper token calling the pay endpoint cannot mark an online order PAID",
+        "100% of PAID online payments carry a gateway transaction reference confirmed server-side",
+        "Reconciliation of PAID orders against gateway settlements shows 0 unmatched records"
+      ]
+    },
+    {
+      "id": "IMP-002",
+      "priority": "Critical",
+      "category": "Security",
+      "title": "Remediate secrets: rotate exposed credentials, purge from history, move the Gemini key server-side, remove insecure defaults",
+      "business_value": "Eliminates account-takeover, API-abuse and billing-fraud exposure and meets baseline compliance expectations.",
+      "technical_justification": "The archive contains .env files with live-looking Google OAuth client secret, Gemini API key, a database password, a JWT secret and admin credentials. The root .gitignore excludes only node_modules and dist, so the frontend .env is not ignored. The Gemini key is prefixed VITE_ and sent in the request URL from the browser (services/gridbot.js), so it is visible to every visitor even though a server-side /gemini proxy already exists in vite.config.js. The base profile also falls back to a hard-coded JWT secret and admin password, and the shipped .env enables prod together with SWAGGER_ENABLED=true. A GOOGLE_CLIENT_SECRET sits in the frontend .env although the SPA does not use it.",
+      "implementation_complexity": "Medium",
+      "estimated_effort": "2-3 days (rotation and history purge: 0.5 day; proxy/BFF for Gemini with per-IP rate limit: 1-2 days; defaults and docs: 0.5 day)",
+      "risk_if_not_done": "Leaked keys can be used to impersonate the application, run up Gemini/Google costs, forge JWTs (if the dev fallback is ever deployed) and access the database.",
+      "success_metrics": [
+        "All previously committed credentials rotated and revoked",
+        "Secret scanning (gitleaks) passes in CI with zero findings, including history",
+        "No VITE_ variable contains a secret; GridBot calls a backend or edge proxy only",
+        "Application refuses to start without JWT_SECRET and ADMIN_PASSWORD in every non-test profile",
+        "Committed .env.example exists and .env is git-ignored in both projects"
+      ]
+    },
+    {
+      "id": "IMP-003",
+      "priority": "High",
+      "category": "Architecture",
+      "title": "Finish the Cashfree integration end to end: wire the UI, register the return route, add a signed webhook, make confirmation idempotent",
+      "business_value": "Delivers the advertised UPI/card payment experience and prevents paid-but-unconfirmed orders.",
+      "technical_justification": "Backend endpoints /payments/cashfree/session and /verify exist, and src/lib/cashfree.js and PaymentReturnPage are implemented. However startCashfreePayment() is not called from any page, and /payment/return is missing from matchRoute() so the gateway redirect would render 'Page not found'. Confirmation relies solely on the shopper returning to the site; there is no webhook with signature verification, so closed tabs or network drops leave paid orders PENDING. The Cashfree settings (app.cashfree.*) are absent from application.yml and the docs. Unpaid online orders also keep their stock reserved with no expiry.",
+      "implementation_complexity": "High",
+      "estimated_effort": "5-8 days (UI wiring, route, webhook with signature and idempotency, reservation expiry job, sandbox tests)",
+      "risk_if_not_done": "Broken or manual payment flow, stuck PENDING orders, inventory locked by abandoned payments, and customer support load.",
+      "success_metrics": [
+        "UPI/card checkout completes end to end in the Cashfree sandbox via an automated E2E test",
+        "Webhook rejects unsigned or replayed events and is idempotent",
+        "Payment confirmation rate independent of the browser return is above 99%",
+        "Unpaid online orders auto-cancel and restock after a configured timeout",
+        "Cashfree configuration documented in application.yml and README"
+      ]
+    },
+    {
+      "id": "IMP-004",
+      "priority": "High",
+      "category": "Testing",
+      "title": "Make the tests trustworthy: run the backend suite, move to Testcontainers PostgreSQL, add frontend unit tests and a critical-path E2E",
+      "business_value": "Gives the team confidence to change checkout, stock and payment logic without regressions.",
+      "technical_justification": "TestReport.md states the roughly 79 backend tests were written but never executed. Tests run on H2 in PostgreSQL mode using the production Flyway migrations, yet V2__item_names.sql uses PL/pgSQL functions and triggers that H2 does not support, so the suite probably fails at migration time (verify). Concurrency guarantees (optimistic locking, oversell prevention) cannot be proven on H2. The frontend has no test runner at all, although pricing, validation, reducers and stores are pure and highly testable.",
+      "implementation_complexity": "High",
+      "estimated_effort": "6-10 days (Testcontainers setup 2 days, repairing tests 1-2 days, Vitest and React Testing Library 2-3 days, Playwright critical path 2-3 days)",
+      "risk_if_not_done": "Regressions in money and stock handling reach customers; refactoring and the security fixes above are risky.",
+      "success_metrics": [
+        "mvn verify passes from a clean checkout using a real PostgreSQL container",
+        "Backend line coverage of at least 80% on service and security packages",
+        "Frontend unit coverage of at least 70% on lib/, state/ and checkoutReducer",
+        "Playwright journey passes: browse, add to cart, checkout, pay, admin ships",
+        "Concurrent-checkout test proves stock never goes negative"
+      ]
+    },
+    {
+      "id": "IMP-005",
+      "priority": "High",
+      "category": "DevOps",
+      "title": "Introduce CI/CD, quality gates and repository hygiene",
+      "business_value": "Automates verification and releases, reduces review effort, and makes the repository professional and reviewable.",
+      "technical_justification": "No pipeline exists; the .github folder only holds tool-generated upgrade logs. There is no ESLint, Prettier or type checking for the frontend and no static analysis, dependency scanning or container scanning for the backend. The frontend has no Dockerfile or hosting definition. Hygiene issues: legacy_unused/ dead code, duplicated image folders (images/ and public/images/), three copies of products.json, a stray root application.yaml that overrides config only when run from that folder (its multipart limits are not packaged into the Docker image), build output (dist/, target/) inside the archive, a README that references a non-existent .env.example, and OpenAPI docs that omit Google login, both Cashfree endpoints and the upload endpoint. docs/ARCHITECTURE.md still describes the old JSON-file storage.",
+      "implementation_complexity": "Medium",
+      "estimated_effort": "4-6 days",
+      "risk_if_not_done": "Unverified code reaches main, configuration drift between environments, slower onboarding and avoidable review friction.",
+      "success_metrics": [
+        "Pull requests blocked unless lint, tests, build, gitleaks and dependency scan pass",
+        "Container images built and scanned automatically; frontend image or static deploy defined",
+        "Zero duplicate or dead directories in the repository",
+        "OpenAPI spec covers 100% of controller endpoints (contract test enforces this)",
+        "Median PR lead time and CI duration tracked on a dashboard"
+      ]
+    },
+    {
+      "id": "IMP-006",
+      "priority": "High",
+      "category": "Architecture",
+      "title": "Make the server the single source of truth for pricing, GST and shipping",
+      "business_value": "Guarantees customers are charged exactly what they were shown and that invoices, orders and gateway amounts agree.",
+      "technical_justification": "OrderAssembler totals only discounted line totals, while lib/pricing.js computes subtotal, 18% GST and a 49 INR shipping fee on the client and displays that as the grand total. The gateway amount (CashfreeService uses Payment.amount, copied from Order.totalAmount) therefore appears not to include GST or shipping (verify with product owner). Business rules duplicated in the browser can drift and are bypassable. Tax and shipping rules should live in one server-side pricing service, be returned in the order response, and be snapshotted on the order (new columns via a Flyway migration).",
+      "implementation_complexity": "High",
+      "estimated_effort": "4-6 days (pricing service, migration for tax/shipping snapshot, API contract change with versioning, frontend consumption, tests)",
+      "risk_if_not_done": "Under-charging or over-charging, tax-compliance exposure, and disputes between the invoice, order total and payment amount.",
+      "success_metrics": [
+        "Order total, payment amount, gateway amount and invoice total match to the paisa in 100% of tested scenarios",
+        "Pricing rules exist in exactly one place; client displays server-provided breakdown",
+        "Property-based tests cover discounts, GST rounding and the free-shipping threshold boundary",
+        "Order API exposes subtotal, tax, shipping and grand total fields"
+      ]
+    },
+    {
+      "id": "IMP-007",
+      "priority": "High",
+      "category": "Security",
+      "title": "Harden authentication and the HTTP edge: rate limiting, lockout, security headers, explicit CORS, safer token handling, upload validation",
+      "business_value": "Reduces account-takeover, brute-force and XSS blast radius and meets common enterprise security review criteria.",
+      "technical_justification": "/api/auth/** is public with no rate limiting or lockout, and there is no password policy beyond what the DTO validation enforces (verify). The JWT is stored in localStorage (readable by any XSS), has no refresh flow and cannot be revoked. No CSP, HSTS or X-Content-Type-Options headers and no CORS configuration exist, so production depends on an unmanaged proxy. UploadController trusts the client-supplied Content-Type, stores files on local disk, and serves them publicly. Swagger is on by default in the base profile. The Gemini flow also sends raw shopper chat text to a third party without disclosure.",
+      "implementation_complexity": "Medium",
+      "estimated_effort": "5-7 days",
+      "risk_if_not_done": "Credential stuffing, session theft after any XSS, malicious file hosting, and findings in any external security assessment.",
+      "success_metrics": [
+        "Login and registration limited per IP and per account (for example 5 failures in 15 minutes triggers lockout or backoff)",
+        "OWASP ZAP baseline scan reports no medium or higher findings",
+        "Security headers grade A on securityheaders.com equivalent checks",
+        "Uploads verified by magic bytes, size-capped and stored outside the web root or in object storage",
+        "Access tokens short-lived with refresh rotation, or HttpOnly SameSite cookies in place"
+      ]
+    },
+    {
+      "id": "IMP-008",
+      "priority": "Medium",
+      "category": "Observability",
+      "title": "Add structured logging, metrics, tracing and alerting",
+      "business_value": "Shortens incident detection and resolution time and provides business visibility into checkout and payment health.",
+      "technical_justification": "Only the health endpoint is exposed. Logging is plain-text lines through RequestTrackingInterceptor, which does provide an X-Request-Id but does not put it in a logging MDC or propagate it. There are no metrics (Micrometer/Prometheus), traces, error tracking, or frontend error reporting. Payment, checkout conflicts and Cashfree call failures have no counters or alerts. The Gemini call logs verbosely to the browser console with console.log.",
+      "implementation_complexity": "Medium",
+      "estimated_effort": "4-5 days",
+      "risk_if_not_done": "Slow root-cause analysis, silent payment failures and no data to size infrastructure.",
+      "success_metrics": [
+        "JSON logs with requestId, userId and route on 100% of API requests",
+        "Prometheus metrics exposed: latency histograms, checkout success rate, payment status counts, stock-conflict rate",
+        "Alerts configured for 5xx rate, p95 latency and payment verification failures",
+        "Frontend error reporting captures unhandled exceptions with release version",
+        "Mean time to detect a production incident under 5 minutes"
+      ]
+    },
+    {
+      "id": "IMP-009",
+      "priority": "Medium",
+      "category": "Scalability",
+      "title": "Fix in-memory and N+1 data access patterns and make uploads and caching cloud-ready",
+      "business_value": "Keeps response times acceptable as catalogue, orders and traffic grow and enables multi-instance deployment.",
+      "technical_justification": "PaymentService.search() calls paymentRepository.findAll() and filters, sorts and pages in memory; searchPage then slices the full list. The frontend downloads the entire catalogue page by page on every home load (fetchAllPages) and issues one extra products request per category to count items (fetchCategories), so cost grows with the catalogue. Product images are written to local disk, which breaks with more than one API instance or ephemeral containers. There is no HTTP caching, ETag support or CDN guidance for catalogue and image responses. Index coverage beyond the initial V1 indexes is untested (for example a composite on orders(user_id, created_at)).",
+      "implementation_complexity": "Medium",
+      "estimated_effort": "5-8 days",
+      "risk_if_not_done": "Admin payment screens degrade and eventually time out with data growth, the home page slows on mobile networks, and horizontal scaling is blocked.",
+      "success_metrics": [
+        "Payment and order search use Specification and database pagination (verified by SQL log in tests)",
+        "Home page loads at most 3 API calls independent of catalogue size",
+        "p95 catalogue API latency below 200 ms at 100 concurrent users",
+        "Uploads stored in object storage with CDN delivery; API runs 2 or more instances without shared disk",
+        "Lighthouse performance score of at least 90 on mobile for the home page"
+      ]
+    },
+    {
+      "id": "IMP-010",
+      "priority": "Medium",
+      "category": "Accessibility",
+      "title": "Complete a WCAG 2.2 AA accessibility programme with automated and manual checks",
+      "business_value": "Widens the customer base, reduces legal and procurement risk, and improves usability and SEO for everyone.",
+      "technical_justification": "The code base shows genuine accessibility effort (around 117 aria/role usages, screen-reader-only legends, aria-busy, theme awareness), but coverage is not demonstrated. Only one prefers-reduced-motion rule was found despite carousel and marquee animation. A scan found img elements that may lack alt text. No skip link, focus-trap and focus-return evidence was verified for Modal, MiniCart and the GridBot chat panel, and no live region confirms route changes. There is no automated a11y testing (axe) and no contrast audit for the light and dark themes.",
+      "implementation_complexity": "Medium",
+      "estimated_effort": "4-6 days (audit 1-2 days, remediation 2-3 days, automation 1 day)",
+      "risk_if_not_done": "Exclusion of assistive-technology users, possible non-compliance with accessibility requirements, and rework later when fixes are costlier.",
+      "success_metrics": [
+        "Zero critical or serious axe violations on the 8 primary pages in CI",
+        "Full keyboard operability of search, cart, checkout, modals and GridBot confirmed by manual test script",
+        "All animated content respects prefers-reduced-motion",
+        "Colour contrast of at least 4.5:1 for text in both themes",
+        "Screen reader smoke test (NVDA or VoiceOver) passes the purchase journey"
+      ]
+    }
+  ]
+}

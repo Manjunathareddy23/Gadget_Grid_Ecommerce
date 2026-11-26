@@ -1,0 +1,626 @@
+# =============================================================================
+# system.settings — machine-readable project governance for GadgetGrid
+# Format : YAML 1.2 (comments allowed).  Version : 1.0.0   Generated : 2026-10-21
+# Source : derived from the repository snapshot; items marked `target:` are
+#          standards to adopt, items marked `current:` describe today's reality.
+# Companion files: README.md · CLAUDE.md · improvements.json
+# =============================================================================
+
+schema_version: "1.0.0"
+
+# -----------------------------------------------------------------------------
+# 1. PROJECT IDENTITY
+# -----------------------------------------------------------------------------
+project_identity:
+  name: GadgetGrid
+  frontend_package: gadgetgrid            # package.json "name"
+  backend_artifact: com.gadgetstore:gadget-store:1.0.0
+  repository_layout: monorepo             # frontend at root, backend in backend/gadget-store
+  version: 1.0.0
+  lifecycle_stage: pre-production         # capstone; not yet production-hardened
+  owner: "TBD"                            # assumption: fill in
+  license: "TBD"                          # no LICENSE file present
+  default_branch: main                    # assumption (repository is not a git checkout in the archive)
+
+# -----------------------------------------------------------------------------
+# 2. PROJECT OVERVIEW
+# -----------------------------------------------------------------------------
+project_overview:
+  summary: >
+    B2C consumer-electronics e-commerce platform for the Indian market:
+    catalogue, search, cart, wishlist, three-step checkout (COD, card, UPI),
+    order tracking, an admin catalogue console, Google sign-in and a Gemini-based
+    shopping assistant (GridBot).
+  goals:
+    - Prevent overselling under concurrent checkout
+    - Accept India-relevant payment methods
+    - Let a small ops team run the catalogue and fulfilment
+    - Help shoppers choose between similar devices
+  non_goals:
+    - Multi-vendor marketplace
+    - Multi-currency or multi-region tax engine
+    - Native mobile apps
+  catalogue_size_seeded: 74
+  documentation_map:
+    readme: README.md
+    ai_context: CLAUDE.md
+    backlog: improvements.json
+    backend_docs: backend/gadget-store/docs/
+    openapi: backend/gadget-store/APIDocumentation.yaml
+
+# -----------------------------------------------------------------------------
+# 3. ARCHITECTURE TYPE
+# -----------------------------------------------------------------------------
+architecture:
+  style: decoupled-spa-plus-layered-monolith
+  frontend: single-page-application
+  backend: stateless-rest-api
+  communication: http-json-rfc7807-errors
+  session_model: stateless-jwt-bearer
+  deployment_model: containerised-api-and-static-spa   # target; today only the API is containerised
+  layers_backend: [controller, service, repository, model, dto, security, config, exception, web, util]
+  state_management_frontend: custom-external-stores-useSyncExternalStore
+  routing_frontend: custom-history-api-router
+  data_ownership:
+    schema: flyway                         # Hibernate ddl-auto must stay "none"
+    transactions: service-layer-@Transactional
+    concurrency_control: optimistic-locking-@Version   # products, orders, payments
+  same_origin_requirement: >
+    No CORS configuration exists in the backend. SPA and API must be served from one
+    origin (reverse proxy) unless CORS is added explicitly.
+  adr_directory: docs/adr                  # target: create and record decisions here
+
+# -----------------------------------------------------------------------------
+# 4. TECHNOLOGY STACK
+# -----------------------------------------------------------------------------
+technology_stack:
+  frontend:
+    language: JavaScript (ES2022 modules, JSX)
+    framework: React ^19.3.1
+    bundler: Vite ^5.4.11
+    plugins: ["@vitejs/plugin-react ^4.3.4"]
+    css: component-scoped CSS + theme.css design tokens
+    runtime_dependencies: [react, react-dom]
+    missing_tooling: [eslint, prettier, typescript, vitest, playwright]   # see improvements IMP-004/005
+  backend:
+    language: Java 25
+    framework: Spring Boot 3.5.16
+    build: Maven
+    libraries:
+      web: spring-boot-starter-web
+      validation: spring-boot-starter-validation
+      security: [spring-boot-starter-security, jjwt 0.12.6]
+      persistence: [spring-boot-starter-data-jpa, hikaricp]
+      migrations: [flyway-core, flyway-database-postgresql]
+      api_docs: springdoc-openapi-starter-webmvc-ui 2.8.17
+      operations: spring-boot-starter-actuator
+      test: [spring-boot-starter-test, h2]
+  database:
+    engine: PostgreSQL 16
+    test_engine: "H2 (PostgreSQL mode) — target: replace with Testcontainers PostgreSQL"
+  integrations:
+    - {name: Google Identity Services, purpose: social sign-in, direction: browser+server}
+    - {name: Cashfree Payment Gateway, purpose: online payments, api_version: "2023-08-01", direction: server+hosted-checkout}
+    - {name: Google Gemini API, purpose: GridBot assistant, direction: "browser (target: server-side proxy)"}
+  infrastructure:
+    container_runtime: Docker (eclipse-temurin:25-jre, non-root)
+    local_orchestration: docker-compose (postgres:16 + api)
+    ci_cd: none                           # target: GitHub Actions
+    hosting: undefined
+    file_storage: local-disk               # target: object storage
+
+# -----------------------------------------------------------------------------
+# 5. BUSINESS DOMAIN
+# -----------------------------------------------------------------------------
+business_domain:
+  domain: retail-e-commerce
+  sub_domain: consumer-electronics
+  market: India
+  currency: INR
+  tax:
+    gst_rate: 0.18                         # currently computed in the client (lib/pricing.js) — target: server
+  shipping:
+    free_above_inr: 999
+    flat_fee_inr: 49
+  core_entities: [User, Product, Cart, Wishlist, Order, OrderLine, Payment]
+  ubiquitous_language:
+    shopper: end customer with role SHOPPER
+    admin: single operator with role ADMIN
+    order_line: immutable snapshot of what was purchased
+    payment: exactly one per order
+  state_machines:
+    order:
+      PLACED: [SHIPPED, CANCELLED]
+      SHIPPED: [DELIVERED, CANCELLED]
+      DELIVERED: []
+      CANCELLED: []
+    payment_admin_transitions:
+      PENDING: [PAID, FAILED, CANCELLED]
+      PAID: [REFUNDED]
+      FAILED: [PENDING]
+      REFUNDED: []
+      CANCELLED: []
+    side_effects:
+      order_cancelled: [restock_items, "PAID->REFUNDED", "PENDING->CANCELLED"]
+      cod_order_delivered: ["PENDING->PAID"]
+
+# -----------------------------------------------------------------------------
+# 6. SUPPORTED USER ROLES
+# -----------------------------------------------------------------------------
+user_roles:
+  - name: GUEST
+    authenticated: false
+    capabilities: [browse catalogue, search, view product, use guest cart (local), use GridBot]
+  - name: SHOPPER
+    authenticated: true
+    capabilities: [manage cart, manage wishlist, checkout, view own orders, view own payments, pay online]
+    sign_in_methods: [email-password, google]
+  - name: ADMIN
+    authenticated: true
+    capabilities: [create/update/delete products, upload images, list/update orders, list/update payments]
+    sign_in_methods: [email-password]      # Google sign-in is rejected for non-SHOPPER accounts
+    notes: Seeded at startup by AdminSeeder from configuration; frontend currently exposes the product console only.
+
+# -----------------------------------------------------------------------------
+# 7. AUTHENTICATION STRATEGY
+# -----------------------------------------------------------------------------
+authentication:
+  mechanism: jwt-bearer
+  algorithm: HS256
+  claims: [sub (email), uid, role, iat, exp]
+  access_token_ttl_minutes: 60             # JWT_EXPIRATION_MINUTES
+  password_hashing: bcrypt
+  social_login:
+    provider: google
+    verification: server-side via oauth2.googleapis.com/tokeninfo
+    checks: [aud == GOOGLE_CLIENT_ID, email_verified == true]
+    new_user_role: SHOPPER
+  client_storage:
+    current: localStorage key "gg:auth"
+    target: short-lived access token + HttpOnly SameSite refresh cookie
+  on_401_client_behaviour: clear session, toast, redirect to /login?next=
+  gaps: [no refresh token, no revocation, no rate limiting, no MFA]
+  secrets_policy:
+    jwt_secret: required in prod, >= 32 random bytes, never defaulted outside local dev
+
+# -----------------------------------------------------------------------------
+# 8. AUTHORIZATION STRATEGY
+# -----------------------------------------------------------------------------
+authorization:
+  model: rbac-at-http-layer-plus-resource-ownership
+  default_policy: deny                     # anyRequest().authenticated()
+  rules:
+    - {match: "/api/auth/**", access: public}
+    - {match: "GET /api/products/**, GET /uploads/**", access: public}
+    - {match: "/actuator/health/**, /swagger-ui/**, /v3/api-docs/**", access: public}   # target: Swagger disabled in prod
+    - {match: "/api/admin/**", access: ADMIN}
+    - {match: "/api/wishlist/**, /api/cart/**, /api/orders/**, /api/payments/**", access: SHOPPER}
+  object_level_rules:
+    - Orders, payments and carts are always resolved by the authenticated userId from the token, never by a client-supplied user id
+    - Cross-user access returns 404 (not 403) to avoid resource enumeration
+  csrf: disabled-intentionally               # stateless bearer API; revisit if cookies are introduced
+  error_contract: {unauthenticated: 401, forbidden: 403, format: application/problem+json}
+
+# -----------------------------------------------------------------------------
+# 9. ENVIRONMENT STRATEGY
+# -----------------------------------------------------------------------------
+environments:
+  - name: local
+    profile: default
+    database: docker-compose postgres or local postgres
+    secrets: developer .env (git-ignored)
+    swagger: enabled
+  - name: test
+    profile: test
+    database: "H2 in-memory (target: Testcontainers postgres:16)"
+    secrets: fixed test values
+  - name: staging
+    profile: prod
+    database: managed postgres, production-like data volume (anonymised)
+    secrets: secret manager
+    payment_gateway: cashfree sandbox
+    swagger: restricted
+  - name: production
+    profile: prod
+    database: managed postgres with PITR backups
+    secrets: secret manager (no .env files)
+    payment_gateway: cashfree production
+    swagger: disabled
+configuration_rules:
+  - 12-factor: all environment-specific values come from environment variables
+  - No defaults for secrets in application-prod.yml (fail fast on missing values)
+  - .env files are never committed; commit .env.example with placeholders only
+  - Frontend variables prefixed VITE_ are PUBLIC; never place secrets in them
+  - Document every new property in README "Configuration" in the same pull request
+required_variables:
+  backend: [DB_URL, DB_USERNAME, DB_PASSWORD, JWT_SECRET, ADMIN_PASSWORD]
+  backend_optional: [PORT, DB_POOL_SIZE, JWT_EXPIRATION_MINUTES, ADMIN_NAME, ADMIN_EMAIL, GOOGLE_CLIENT_ID, SEED_PRODUCTS, SWAGGER_ENABLED, APP_UPLOAD_DIR, APP_CASHFREE_CLIENT_ID, APP_CASHFREE_CLIENT_SECRET, APP_CASHFREE_ENV, APP_CASHFREE_RETURN_URL]
+  frontend: [VITE_API_TARGET, VITE_GOOGLE_CLIENT_ID]
+  frontend_optional: [VITE_CASHFREE_MODE]
+
+# -----------------------------------------------------------------------------
+# 10. DATABASE STRATEGY
+# -----------------------------------------------------------------------------
+database:
+  engine: postgresql
+  version: "16"
+  schema_management: flyway
+  migration_location: backend/gadget-store/src/main/resources/db/migration
+  migration_naming: "V{n}__{snake_case_description}.sql"
+  current_migrations: [V1__init_schema.sql, V2__item_names.sql]
+  rules:
+    - Never edit an applied migration; add a new version
+    - Migrations must be backwards-compatible for one release (expand, migrate, contract)
+    - hibernate.ddl-auto stays "none"; tests use "validate"
+    - Every foreign key and frequent filter column has an index
+    - Money columns are NUMERIC(p,2); never float or double
+    - Timestamps are TIMESTAMP WITH TIME ZONE, stored and handled as UTC
+    - Optimistic locking via a `version` column on mutable aggregates
+    - Business invariants also enforced with CHECK / UNIQUE constraints
+    - Order history is snapshotted (no FK to products) so it survives catalogue changes
+    - PostgreSQL-specific SQL (PL/pgSQL, triggers) is allowed only if tests run on real PostgreSQL
+  naming: {tables: snake_case plural, columns: snake_case, pk: id, fk: "{entity}_id", indexes: "idx_{table}_{columns}", unique: "uq_{table}_{column}", check: "ck_{table}_{rule}"}
+  connection_pool: {library: hikari, max: 10, min_idle: 2, connection_timeout_ms: 20000}
+  backup_policy: {target_rpo_minutes: 15, target_rto_minutes: 60, restore_test_frequency: quarterly}
+  seed_data: {products: "seed/products.json loaded only when products table is empty", admin: "AdminSeeder from configuration"}
+
+# -----------------------------------------------------------------------------
+# 11. API STANDARDS
+# -----------------------------------------------------------------------------
+api_standards:
+  style: rest-json
+  base_path: /api
+  versioning: {current: unversioned, target: "URI /api/v1 before first external consumer or breaking change"}
+  contract_source: backend/gadget-store/APIDocumentation.yaml   # must list every endpoint (currently omits google login, cashfree x2, uploads)
+  naming: {resources: plural-nouns, paths: kebab-case, json_fields: camelCase, enums: UPPER_SNAKE_CASE}
+  http_semantics:
+    GET: safe-and-idempotent
+    POST: create-or-command
+    PUT: full-replace
+    PATCH: partial-or-status-change
+    DELETE: idempotent-removal
+  status_codes: {create: 201, ok: 200, no_content: 204, validation: 400, unauthenticated: 401, forbidden: 403, not_found: 404, conflict: 409, server: 500}
+  error_format:
+    media_type: application/problem+json (RFC 7807)
+    fields: [type, title, status, detail, instance, errors (field map)]
+    never_expose: [stack traces, SQL, internal class names]
+  correlation: header X-Request-Id on every /api response
+  pagination: {request: "page (0-based), size (1..100)", response: "PageResponse<T> {content, page, size, totalElements, totalPages}"}
+  dto_rules: [Java records, immutable, Bean Validation annotations, no entities in responses]
+  idempotency: "Required for payment confirmation and any retried command (target: Idempotency-Key header)"
+  breaking_change_policy: >
+    Never rename/remove a field or change semantics in place. Add fields (clients ignore unknown),
+    deprecate for one release, then remove under a new version.
+  frontend_access_rule: all calls go through src/services/apiClient.js (`api()`); no raw fetch to /api in components
+
+# -----------------------------------------------------------------------------
+# 12. CODING STANDARDS
+# -----------------------------------------------------------------------------
+coding_standards:
+  general:
+    - Follow existing patterns before introducing new ones
+    - Prefer small, pure, testable functions; no dead code or commented-out code
+    - No secrets, tokens or PII in code, logs or test fixtures
+    - Public behaviour changes require tests and docs in the same PR
+  naming_conventions:
+    java:
+      packages: lowercase (com.gadgetstore.*)
+      classes: PascalCase, suffix by role (Controller, Service, Repository, Request, Response, Exception)
+      methods_and_fields: camelCase
+      constants: UPPER_SNAKE_CASE
+      tests: "{ClassUnderTest}Test"
+    javascript:
+      components: PascalCase files and folders (ProductCard/ProductCard.jsx + ProductCard.css)
+      hooks: "useCamelCase.js"
+      modules_and_functions: camelCase
+      constants: UPPER_SNAKE_CASE
+      css_classes: BEM-like (block__element--modifier)
+      localStorage_keys: "gg:{name}"
+  folder_conventions:
+    frontend:
+      "src/pages": route-level screens, one folder per page
+      "src/components": reusable UI, one folder per component with co-located CSS
+      "src/state": external stores and session orchestration
+      "src/services": network access and adapters only
+      "src/hooks": reusable hooks
+      "src/lib": pure functions (pricing, validation, formatting) — no React, no I/O
+      "src/styles": design tokens
+    backend: "Controllers thin -> services own transactions -> repositories only talk to the DB; DTOs at the boundary"
+  java_rules:
+    - Constructor injection only; no field injection
+    - "@Transactional on service methods; readOnly = true for queries"
+    - Use records for DTOs; validate with jakarta.validation on controller inputs
+    - Throw domain exceptions (ResourceNotFoundException, ConflictException, InvalidRequestException); never return null for errors
+    - No business logic in controllers; no entity leakage to API
+    - Use BigDecimal for money; never double
+  javascript_rules:
+    - Function components and hooks only
+    - Derived data is computed, not stored; side effects only in effects or handlers
+    - Money is handled as integer paise
+    - Handle loading, error and empty states for every async view
+    - No console.log in committed code (use the toast/notify layer or a logger)
+    - No direct localStorage access outside state/ or hooks/
+  tooling:
+    target:
+      frontend: [eslint (react, react-hooks, jsx-a11y), prettier, vitest, playwright]
+      backend: [spotless or checkstyle, spotbugs, jacoco]
+    format_on_save: true
+  code_quality_gates: {max_function_length_lines: 60, max_cyclomatic_complexity: 10, max_file_length_lines: 400}
+
+# -----------------------------------------------------------------------------
+# 13. DOCUMENTATION STANDARDS
+# -----------------------------------------------------------------------------
+documentation_standards:
+  required_documents: [README.md, CLAUDE.md, system.settings, improvements.json, APIDocumentation.yaml, CHANGELOG.md (target)]
+  rules:
+    - Docs are updated in the same pull request as the behaviour they describe
+    - Diagrams are Mermaid, kept in the markdown (no binary-only diagrams)
+    - Architecture decisions are recorded as ADRs (docs/adr/NNNN-title.md)
+    - Public classes and non-obvious logic carry intent-focused Javadoc/JSDoc ("why", not "what")
+    - OpenAPI must include every controller endpoint (enforced by a contract test)
+    - Outdated docs are corrected or removed (docs/ARCHITECTURE.md still describes JSON-file storage)
+  changelog: keep-a-changelog + semantic-versioning
+  language: English (en-IN spelling acceptable), active voice, present tense
+
+# -----------------------------------------------------------------------------
+# 14. SECURITY STANDARDS
+# -----------------------------------------------------------------------------
+security_standards:
+  baseline: [OWASP ASVS L2 (target), OWASP Top 10]
+  secrets:
+    - Never commit secrets; use environment variables or a secret manager
+    - Run secret scanning (gitleaks) in CI and as a pre-commit hook
+    - Rotate any secret that has ever been committed
+    - Browser-exposed variables (VITE_*) must be non-secret
+  authn_authz:
+    - Enforce authorisation server-side on every endpoint; UI hiding is not security
+    - Rate-limit and lock out repeated failed logins
+    - Passwords: min length 10, breached-password check (target)
+  payments:
+    - PAID may only be set after server-to-server gateway verification or a signed webhook
+    - Never accept amounts, statuses or payment results from the client
+    - Verify webhook signatures; make confirmation idempotent
+    - Never store full card numbers, CVV or raw UPI credentials (PCI scope stays with the gateway)
+  input_output:
+    - Validate all inputs with Bean Validation; reject unknown content types
+    - Uploads: allow-list type verified by content sniffing, size cap, random server-generated names, not executable
+    - Never log tokens, passwords, card or UPI details
+  transport_and_headers:
+    - TLS everywhere; HSTS
+    - CSP, X-Content-Type-Options, Referrer-Policy, frame-ancestors none
+    - Explicit CORS allow-list if cross-origin is ever used
+  third_party_ai:
+    - Do not send PII to the LLM; apply per-user rate limits and cost caps; route through a backend proxy
+  dependency_management: {scan: [npm audit, OWASP dependency-check, Dependabot], cadence: weekly, critical_cve_sla_days: 7}
+  container: {non_root: true, read_only_fs: target, image_scan: trivy (target)}
+  incident_response: {contact: TBD, disclosure_policy: SECURITY.md (target)}
+
+# -----------------------------------------------------------------------------
+# 15. ACCESSIBILITY STANDARDS
+# -----------------------------------------------------------------------------
+accessibility_standards:
+  target_conformance: WCAG 2.2 AA
+  requirements:
+    - Every interactive element reachable and operable by keyboard with a visible focus indicator
+    - Modals, drawers and the chat panel trap focus while open and restore it on close
+    - Form controls have programmatic labels; errors are announced (aria-live / aria-describedby)
+    - Images have meaningful alt text (empty alt only for decorative images)
+    - Colour contrast >= 4.5:1 for text and >= 3:1 for UI components in both light and dark themes
+    - Honour prefers-reduced-motion for all animation (carousel, marquee, transitions)
+    - Do not convey information by colour alone; support 200% zoom and reflow at 320 px
+    - Provide a skip-to-content link; route changes update document title and announce to assistive tech
+    - Do not remove existing aria-*, role, sr-only or focus-management code during refactors
+  testing: {automated: axe-core in CI, manual: keyboard and screen-reader pass per release (NVDA/VoiceOver)}
+
+# -----------------------------------------------------------------------------
+# 16. PERFORMANCE STANDARDS
+# -----------------------------------------------------------------------------
+performance_standards:
+  frontend_budgets:
+    lcp_ms: 2500
+    inp_ms: 200
+    cls: 0.1
+    js_bundle_gzip_kb: 250
+    lighthouse_mobile_score_min: 90
+  backend_slos:
+    p95_read_latency_ms: 200
+    p95_write_latency_ms: 500
+    availability_percent: 99.9
+    error_rate_percent_max: 1
+  rules:
+    - No unbounded queries; paginate in the database, never in memory (PaymentService.search currently violates this)
+    - No N+1 calls (frontend category counts, JPA lazy loops); prefer one aggregate query
+    - Cache immutable assets with long max-age and hashed file names; add ETags for catalogue reads
+    - Lazy-load below-the-fold images and heavy components; always set image dimensions
+    - Every new index is justified by a query plan
+  load_testing: {tool: k6 (target), scenarios: [browse, search, checkout-concurrency], gate: "no p95 regression > 10%"}
+
+# -----------------------------------------------------------------------------
+# 17. LOGGING STANDARDS
+# -----------------------------------------------------------------------------
+logging_standards:
+  format: {current: plain text, target: JSON structured}
+  levels: {ERROR: unexpected failures needing action, WARN: recoverable anomalies, INFO: business events and request summaries, DEBUG: diagnostics (off in prod)}
+  mandatory_fields: [timestamp, level, service, requestId, userId (if authenticated), route, status, durationMs]
+  correlation: propagate X-Request-Id through MDC and outbound calls
+  never_log: [passwords, JWTs, API keys, full card/UPI data, full shipping address]
+  business_events_to_log: [order_placed, payment_status_changed, order_status_changed, admin_product_mutation, login_failure, stock_conflict]
+  frontend: {remove_console_log: true, error_reporting: target (Sentry or equivalent)}
+  retention_days: {application: 30, audit: 365}
+
+# -----------------------------------------------------------------------------
+# 18. MONITORING STANDARDS
+# -----------------------------------------------------------------------------
+monitoring_standards:
+  health: {liveness: /actuator/health/liveness, readiness: /actuator/health/readiness}
+  metrics: {current: none, target: micrometer + prometheus endpoint (restricted)}
+  golden_signals: [latency, traffic, errors, saturation]
+  business_kpis: [checkout_success_rate, payment_success_rate, stock_conflict_rate, cart_abandonment, gridbot_error_rate]
+  alerts:
+    - {name: high_5xx_rate, condition: "5xx > 2% for 5m", severity: page}
+    - {name: slow_api, condition: "p95 > 500ms for 10m", severity: ticket}
+    - {name: payment_verification_failures, condition: "> 3 in 10m", severity: page}
+    - {name: db_pool_exhaustion, condition: "active == max for 2m", severity: page}
+  synthetic_checks: [home page, login, checkout sandbox every 5m]
+  dashboards: [API overview, Checkout funnel, Payments, JVM and DB]
+
+# -----------------------------------------------------------------------------
+# 19. TESTING STANDARDS
+# -----------------------------------------------------------------------------
+testing_standards:
+  current:
+    backend: "~79 @Test methods in 6 classes (service, security, API); documented as written-but-not-executed in TestReport.md; H2 in PostgreSQL mode"
+    frontend: none
+  pyramid_target: {unit: 70, integration: 20, e2e: 10}
+  backend:
+    unit: [JUnit 5, Mockito]
+    integration: [SpringBootTest, MockMvc, Testcontainers postgres:16]
+    must_cover: [checkout stock concurrency, order and payment state machines, authorisation matrix, payment verification, Flyway migrations from empty and from V(n-1)]
+    coverage_min_percent: {line: 80, branch: 70}
+  frontend:
+    unit: [Vitest, React Testing Library]
+    must_cover: [lib/pricing, lib/validation, checkoutReducer, persistedStore migrations and cross-tab behaviour, apiClient error mapping]
+    e2e: [Playwright: browse -> cart -> sign-in -> checkout -> pay -> admin ships]
+    a11y: axe-core on primary pages
+    coverage_min_percent: {line: 70}
+  rules:
+    - New behaviour or bug fix ships with a test that fails without it
+    - Tests are deterministic: no sleeps, no real network (mock Gemini/Google; Cashfree sandbox only in dedicated suite)
+    - Test names describe behaviour ("rejects checkout when stock is insufficient")
+    - Flaky tests are fixed or quarantined within 48 hours
+  definition_of_done: [tests green in CI, coverage not reduced, docs updated, no new lint or a11y violations]
+
+# -----------------------------------------------------------------------------
+# 20. RELEASE STANDARDS
+# -----------------------------------------------------------------------------
+release_standards:
+  versioning: semantic (MAJOR.MINOR.PATCH)
+  cadence: {regular: bi-weekly, hotfix: on demand}
+  tagging: "vX.Y.Z annotated tag on main"
+  artifacts: [backend container image (immutable digest), frontend static bundle, release notes/CHANGELOG]
+  checklist:
+    - CI green on the release commit
+    - Database migration reviewed and rehearsed on a production-like copy
+    - Backwards compatibility with the previous API verified (N-1 frontend works with N backend)
+    - Feature flags default to off for incomplete features
+    - Rollback plan documented (previous image + forward-fix migration policy)
+    - Security scan, secret scan and dependency scan clean
+    - Smoke test post-deploy (health, login, catalogue, sandbox checkout)
+  approvals: {required: [tech lead], production_deploy: [tech lead, product owner]}
+
+# -----------------------------------------------------------------------------
+# 21. DEPLOYMENT STANDARDS
+# -----------------------------------------------------------------------------
+deployment_standards:
+  topology_target: {spa: static host + CDN, api: container x2 minimum behind reverse proxy, database: managed postgres, uploads: object storage}
+  build: {frontend: "npm ci && npm run build", backend: "mvn -B -ntp clean verify; docker build"}
+  pipeline_stages: [lint, unit-test, build, integration-test, security-scan, image-build-and-scan, deploy-staging, e2e-smoke, manual-approval, deploy-production]
+  strategy: rolling or blue-green with automatic rollback on failed readiness
+  container_rules: [non-root user, MaxRAMPercentage=75, graceful shutdown 20s, health probes, resource requests and limits, immutable tags]
+  configuration_injection: environment variables from secret manager; no .env files in images
+  networking: {tls: required, same_origin: required (or explicit CORS), rate_limit: at proxy, request_size_limit: 6MB for uploads}
+  statefulness_constraint: API instances must be stateless; remove local-disk uploads before scaling beyond one instance
+  data: {migrations: automatic at start with Flyway, backups: before every production migration}
+  infrastructure_as_code: target terraform or equivalent
+
+# -----------------------------------------------------------------------------
+# 22. RISK MANAGEMENT GUIDELINES
+# -----------------------------------------------------------------------------
+risk_management:
+  scoring: "risk = likelihood (1-5) x impact (1-5); >= 15 critical, 10-14 high, 5-9 medium, < 5 low"
+  review_cadence: monthly
+  register:
+    - {id: R1, risk: "Payment can be self-approved via POST /payments/order/{id}/pay", likelihood: 5, impact: 5, score: 25, mitigation: IMP-001}
+    - {id: R2, risk: "Credentials committed and Gemini key shipped to browsers", likelihood: 5, impact: 4, score: 20, mitigation: IMP-002}
+    - {id: R3, risk: "Cashfree flow not wired / no webhook; stuck PENDING orders and reserved stock", likelihood: 4, impact: 4, score: 16, mitigation: IMP-003}
+    - {id: R4, risk: "Untested money and stock logic; tests unverified on real PostgreSQL", likelihood: 4, impact: 4, score: 16, mitigation: IMP-004}
+    - {id: R5, risk: "Order total, UI total and gateway amount may disagree (GST/shipping)", likelihood: 4, impact: 4, score: 16, mitigation: IMP-006}
+    - {id: R6, risk: "No CI/CD or quality gates; configuration drift", likelihood: 4, impact: 3, score: 12, mitigation: IMP-005}
+    - {id: R7, risk: "Brute force and token theft on public auth endpoints", likelihood: 3, impact: 4, score: 12, mitigation: IMP-007}
+    - {id: R8, risk: "Third-party dependency (Gemini, Cashfree, Google) outage", likelihood: 3, impact: 3, score: 9, mitigation: "graceful degradation (GridBot fallback message exists), timeouts, retries, circuit breaker"}
+    - {id: R9, risk: "Local-disk uploads lost on container restart", likelihood: 4, impact: 3, score: 12, mitigation: IMP-009}
+    - {id: R10, risk: "Single admin account / no audit trail", likelihood: 3, impact: 3, score: 9, mitigation: "multiple admin users, audit log table"}
+  change_risk_rules:
+    - Changes to payments, stock, auth or migrations require two reviewers and a rollback plan
+    - Database changes follow expand-migrate-contract
+    - Feature flags for risky or incomplete functionality
+  backlog_reference: improvements.json
+
+# -----------------------------------------------------------------------------
+# GIT STRATEGY · BRANCHING · PULL REQUESTS · REVIEW CHECKPOINTS
+# -----------------------------------------------------------------------------
+git_strategy:
+  model: trunk-based-with-short-lived-branches
+  protected_branch: main
+  rules:
+    - No direct pushes to main; merge via pull request only
+    - Squash-merge to keep history linear; delete branch after merge
+    - Signed commits recommended
+    - Never commit build output (dist/, target/), .env files, uploads/ or IDE folders
+  gitignore_requirements:
+    root: [node_modules, dist, ".env", ".env.*", "!.env.example", ".DS_Store", ".vscode"]
+    backend: [target/, ".env", uploads/, "*.iml", .idea/]
+  commit_messages:
+    format: "Conventional Commits: <type>(<scope>): <summary>"
+    types: [feat, fix, docs, refactor, test, perf, build, ci, chore, security]
+    scopes: [frontend, backend, db, auth, payments, cart, checkout, admin, gridbot, docs, ci]
+    examples: ["fix(payments): reject client-side PAID transitions", "feat(checkout): show server-calculated GST"]
+
+branching_standards:
+  naming: "<type>/<ticket-or-short-description>"
+  patterns: ["feature/IMP-003-cashfree-webhook", "fix/cart-merge-duplicates", "hotfix/payment-verification", "docs/readme-update", "release/1.1.0"]
+  lifetime: "<= 3 working days; rebase on main daily"
+
+pull_request_standards:
+  size: "<= 400 changed lines preferred; split larger work"
+  template_sections: [What and why, How tested, Screenshots (UI), Migration and rollout notes, Security and accessibility impact, Docs updated, Linked backlog id]
+  required_checks: [lint, unit tests, integration tests, build, secret scan, dependency scan]
+  approvals: {minimum: 1, sensitive_areas: 2}   # sensitive: payments, auth, stock, migrations
+  merge_requirements: [all conversations resolved, branch up to date, CI green]
+  sla: {first_review_hours: 24}
+
+review_checkpoints:
+  design:
+    - Does it follow the existing architecture and layering?
+    - Is an ADR needed?
+  correctness:
+    - Edge cases are handled
+    - Concurrency and transaction boundaries are correct
+    - Retried commands are idempotent
+  security:
+    - AuthZ is enforced on every endpoint
+    - Inputs are validated
+    - No secrets are committed
+    - No client-trusted values for money or status
+  data:
+    - Migration is additive and safe to roll forward
+    - Indexes and constraints are in place
+  api:
+    - Change is backward compatible
+    - OpenAPI is updated
+    - Error format (RFC 7807) is respected
+  frontend:
+    - Loading, error and empty states exist
+    - Accessibility is preserved
+    - No raw fetch to /api and no console.log
+  quality:
+    - Tests added
+    - Naming and complexity within limits
+    - No dead code
+  operations:
+    - Logging contains no PII
+    - Metrics and alerts considered
+    - Configuration documented
+
+# -----------------------------------------------------------------------------
+# NAMING CONVENTIONS (cross-cutting summary)
+# -----------------------------------------------------------------------------
+naming_conventions:
+  repository_files: {markdown: UPPER_CASE or kebab-case.md, config: lowercase, scripts: kebab-case}
+  api_paths: kebab-case plural nouns
+  json_fields: camelCase
+  db_objects: snake_case
+  env_vars: UPPER_SNAKE_CASE (frontend public vars prefixed VITE_)
+  feature_flags: "ff_{area}_{name}"
+  git_tags: "vMAJOR.MINOR.PATCH"
+  backlog_ids: "IMP-NNN"
